@@ -362,6 +362,13 @@ try { const t = localStorage.getItem('ff-theme'); if (t) document.documentElemen
 <script id="data" type="application/json">__DATA__</script>
 <script>
 const D = JSON.parse(document.getElementById('data').textContent);
+D.odds = D.odds || [];
+D.schedule = D.schedule || [];
+D.power_by_week = D.power_by_week || [];
+D.meta = D.meta || {};
+D.meta.seeds = D.meta.seeds || {};
+D.meta.abbrevs = D.meta.abbrevs || {};
+const REG = D.meta.reg_season_weeks ?? D.meta.weeks;  // playoffs start after this week
 const NS = 'http://www.w3.org/2000/svg';
 const LS_KEY = 'ff-dashboard';
 
@@ -896,7 +903,7 @@ function playoffOdds() {
     { key: 'bye_pct', label: 'Bye', fmt: r => oddsPct(r.bye_pct), title: 'Chance of a top-2 seed' },
     { key: 'status', label: 'Status', fmt: r => playoffStatus(r.team), sort: r => ({ 'Clinched bye': 4, Bye: 4, Clinched: 3, In: 3, Alive: 2, Eliminated: 0, Out: 0, '—': 1 })[playoffStatus(r.team)] ?? 1, cls: r => ({ 'Clinched bye': 'pos', Bye: 'pos', Clinched: 'pos', In: 'pos', Alive: '', Eliminated: 'neg', Out: 'neg', '—': 'muted' })[playoffStatus(r.team)] || '', title: 'Playoff status based on simulated odds (clinched/eliminated only when effectively certain)' },
   ], D.odds.map(o => ({ ...teamsBy[o.team], ...o }))
-    .sort((a, b) => D.meta.seeds[a.team] - D.meta.seeds[b.team]),  // ties in odds keep seed order
+    .sort((a, b) => (D.meta.seeds?.[a.team] ?? 99) - (D.meta.seeds?.[b.team] ?? 99)),  // ties in odds keep seed order
   oddsSort, r => r.team);
 }
 
