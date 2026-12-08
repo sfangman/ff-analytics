@@ -281,7 +281,7 @@ try { const t = localStorage.getItem('ff-theme'); if (t) document.documentElemen
 
     <section class="card full" style="margin-bottom:16px">
       <h2>Standings</h2>
-      <p class="card-sub">Click a column to sort</p>
+      <p class="card-sub">Regular-season standings. Click a column to sort.</p>
       <div class="scroll"><table id="standings"></table></div>
     </section>
   </div>
@@ -353,8 +353,7 @@ try { const t = localStorage.getItem('ff-theme'); if (t) document.documentElemen
   <ul class="notes">
     <li>Source: ESPN fantasy API. Projections are ESPN's latest pre-game projections. Season stats use completed regular-season weeks; weekly recaps include the playoffs.</li>
     <li>Bench excludes IR. "Pts left on bench" = best possible lineup in hindsight minus actual starters.</li>
-    <li>Lineup efficiency = actual starter points / best possible lineup points.</li>
-    <li>Playoff odds: 10,000 simulations of the remaining regular season; each team's weekly score is drawn from its season average with league-wide variance. Seeds by record, then points for.</li>
+    <li>Playoff odds: 10,000 simulations of the remaining regular season; each team's weekly score is drawn from its season average with league-wide variance. Seeds by record, then points for. "Status" marks clinched/eliminated only when odds are effectively certain.</li>
     <li>Power score (0–100) = 60% all-play win % + 10% all-play win % over the last 3 weeks + 30% actual win %. "Move" compares to the previous week.</li>
   </ul>
 </main>
@@ -363,6 +362,13 @@ try { const t = localStorage.getItem('ff-theme'); if (t) document.documentElemen
 <script id="data" type="application/json">__DATA__</script>
 <script>
 const D = JSON.parse(document.getElementById('data').textContent);
+D.odds = D.odds || [];
+D.schedule = D.schedule || [];
+D.power_by_week = D.power_by_week || [];
+D.meta = D.meta || {};
+D.meta.seeds = D.meta.seeds || {};
+D.meta.abbrevs = D.meta.abbrevs || {};
+const REG = D.meta.reg_season_weeks ?? D.meta.weeks;  // playoffs start after this week
 const NS = 'http://www.w3.org/2000/svg';
 const LS_KEY = 'ff-dashboard';
 
@@ -403,7 +409,6 @@ const record = t => `${t.wins}-${t.losses}${t.ties ? '-' + t.ties : ''}`;
 const wins = v => (Number.isInteger(v) ? String(v) : v.toFixed(1));
 const allplay = t => `${wins(t.allplay_wins)}-${wins(t.allplay_losses)}`;
 // Regular season vs playoffs
-const REG = D.meta.reg_season_weeks;
 const regWeeks = Math.min(D.meta.weeks, REG);  // completed regular-season weeks
 const roundName = wk => ['Championship', 'Semifinals', 'Quarterfinals'][(D.meta.final_week ?? REG) - wk] || 'Playoffs';
 const powerWeek = () => Math.min(state.week, REG);  // power rankings stop at the regular season
@@ -591,14 +596,24 @@ const posPill = r => h('span', { className: 'pos-pill', textContent: r.position 
 
 const standingsSort = { key: 'record', dir: -1 };
 function standings() {
+  const games = r => r.wins + r.losses + r.ties;
+  const leader = D.teams.reduce((best, t) => {
+    if (!best) return t;
+    const s = t.wins + 0.5 * t.ties, b = best.wins + 0.5 * best.ties;
+    return s > b || (s === b && t.pf > best.pf) ? t : best;
+  }, null);
+  const gbVal = r => leader ? ((leader.wins - leader.losses) - (r.wins - r.losses)) / 2 : 0;
   sortableTable(document.getElementById('standings'), [
+    { key: 'seed', label: 'Seed', fmt: r => D.meta.seeds?.[r.team] ?? '—', sort: r => D.meta.seeds?.[r.team] ?? 99, title: 'Current ESPN playoff seed' },
     { key: 'team', label: 'Team', left: true, title: 'Fantasy team' },
     { key: 'record', label: 'Record', fmt: record, sort: r => r.wins + 0.5 * r.ties + r.pf / 1e6, title: 'Wins-losses(-ties)' },  // PF breaks ties
+    { key: 'gb', label: 'GB', fmt: r => { const g = gbVal(r); return g === 0 ? '—' : fix(g, 1).replace(/\.0$/, ''); }, sort: gbVal, title: 'Games behind the leader' },
     { key: 'pf', label: 'PF', fmt: r => fix(r.pf), title: 'Points for: total starter points scored' },
     { key: 'pa', label: 'PA', fmt: r => fix(r.pa), title: 'Points against: opponent starter points' },
+    { key: 'ppg', label: 'PF/G', fmt: r => fix(r.pf / Math.max(1, games(r))), sort: r => r.pf / Math.max(1, games(r)), title: 'Points for per game' },
     { key: 'allplay_wins', label: 'All-play', fmt: allplay, title: 'Record vs every team, every week' },
     signedCol('luck', 'Luck', 'Actual wins minus expected wins (what your scores would earn vs every team, every week)'),
-    { key: 'efficiency', label: 'Lineup eff.', fmt: r => pct(r.efficiency), title: 'Actual / best possible lineup' },
+    { key: 'status', label: 'Status', fmt: r => playoffStatus(r.team), sort: r => ({ 'Clinched bye': 4, Bye: 4, Clinched: 3, In: 3, Alive: 2, Eliminated: 0, Out: 0, '—': 1 })[playoffStatus(r.team)] ?? 1, cls: r => ({ 'Clinched bye': 'pos', Bye: 'pos', Clinched: 'pos', In: 'pos', Alive: '', Eliminated: 'neg', Out: 'neg', '—': 'muted' })[playoffStatus(r.team)] || '', title: 'Playoff status from simulated odds' },
   ], D.teams, standingsSort, r => r.team);
 }
 
@@ -853,11 +868,19 @@ function renderPower() {
 
 // ---------- playoffs ----------
 // Sims can't prove a clinch: cap at >99% / <1% until the regular season is over
-const seasonOver = D.meta.weeks >= D.meta.reg_season_weeks;
+const seasonOver = D.meta.weeks >= REG;
 const oddsPct = v => (seasonOver ? pct(v) : v >= 0.995 ? '>99%' : v < 0.005 ? '<1%' : pct(v));
 const teamsBy = Object.fromEntries(D.teams.map(t => [t.team, t]));
 const oddsBy = Object.fromEntries(D.odds.map(o => [o.team, o]));
 const abbrev = t => D.meta.abbrevs?.[t] || t;
+function playoffStatus(team) {
+  const o = oddsBy[team];
+  if (!o) return '—';
+  if (o.playoff_pct < 0.005) return seasonOver ? 'Out' : 'Eliminated';
+  if (o.bye_pct >= 0.995) return seasonOver ? 'Bye' : 'Clinched bye';
+  if (o.playoff_pct >= 0.995) return seasonOver ? 'In' : 'Clinched';
+  return 'Alive';
+}
 
 const oddsSort = { key: 'playoff_pct', dir: -1 };
 function playoffOdds() {
@@ -877,8 +900,9 @@ function playoffOdds() {
       title: "Remaining opponents' average score (higher = tougher schedule)" },
     { key: 'playoff_pct', label: 'Playoffs', left: true, fmt: r => meter(r.playoff_pct), title: 'Chance of a playoff spot' },
     { key: 'bye_pct', label: 'Bye', fmt: r => oddsPct(r.bye_pct), title: 'Chance of a top-2 seed' },
+    { key: 'status', label: 'Status', fmt: r => playoffStatus(r.team), sort: r => ({ 'Clinched bye': 4, Bye: 4, Clinched: 3, In: 3, Alive: 2, Eliminated: 0, Out: 0, '—': 1 })[playoffStatus(r.team)] ?? 1, cls: r => ({ 'Clinched bye': 'pos', Bye: 'pos', Clinched: 'pos', In: 'pos', Alive: '', Eliminated: 'neg', Out: 'neg', '—': 'muted' })[playoffStatus(r.team)] || '', title: 'Playoff status based on simulated odds (clinched/eliminated only when effectively certain)' },
   ], D.odds.map(o => ({ ...teamsBy[o.team], ...o }))
-    .sort((a, b) => D.meta.seeds[a.team] - D.meta.seeds[b.team]),  // ties in odds keep seed order
+    .sort((a, b) => (D.meta.seeds?.[a.team] ?? 99) - (D.meta.seeds?.[b.team] ?? 99)),  // ties in odds keep seed order
   oddsSort, r => r.team);
 }
 
