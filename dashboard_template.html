@@ -409,7 +409,6 @@ const record = t => `${t.wins}-${t.losses}${t.ties ? '-' + t.ties : ''}`;
 const wins = v => (Number.isInteger(v) ? String(v) : v.toFixed(1));
 const allplay = t => `${wins(t.allplay_wins)}-${wins(t.allplay_losses)}`;
 // Regular season vs playoffs
-const REG = D.meta.reg_season_weeks;
 const regWeeks = Math.min(D.meta.weeks, REG);  // completed regular-season weeks
 const roundName = wk => ['Championship', 'Semifinals', 'Quarterfinals'][(D.meta.final_week ?? REG) - wk] || 'Playoffs';
 const powerWeek = () => Math.min(state.week, REG);  // power rankings stop at the regular season
@@ -869,7 +868,7 @@ function renderPower() {
 
 // ---------- playoffs ----------
 // Sims can't prove a clinch: cap at >99% / <1% until the regular season is over
-const seasonOver = D.meta.weeks >= D.meta.reg_season_weeks;
+const seasonOver = D.meta.weeks >= REG;
 const oddsPct = v => (seasonOver ? pct(v) : v >= 0.995 ? '>99%' : v < 0.005 ? '<1%' : pct(v));
 const teamsBy = Object.fromEntries(D.teams.map(t => [t.team, t]));
 const oddsBy = Object.fromEntries(D.odds.map(o => [o.team, o]));
